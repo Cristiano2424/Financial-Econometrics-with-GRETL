@@ -1,0 +1,142 @@
+# ============================
+# EWMA multivariato a 3 serie (scalar)
+# ============================
+
+# 0) Dati e rendimenti
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+
+# Crea i rendimenti logaritmici
+series rm1 = diff(log(Price1))
+series rm2 = diff(log(Price2))
+series rm3 = diff(log(Price3))
+
+series r1 = rm1 -mean(rm1)
+series r2 = rm2 -mean(rm2)
+series r3 = rm3 -mean(rm3)
+
+
+# 1) Campione comune (intersezione delle tre serie)
+series mask = ok(r1) && ok(r2) && ok(r3)
+smpl mask --restrict
+
+printf "Campione allineato: %s .. %s (T=%d)\n", obslabel($t1), obslabel($t2), $nobs
+summary r1 r2 r3
+
+# 2) Matrice T×3 dei rendimenti allineati
+matrix Y = { r1, r2, r3 }
+printf "dim(Y) = %d x %d\n", rows(Y), cols(Y)
+printf "NA interni r1=%d  r2=%d  r3=%d\n", sum(!ok(r1)), sum(!ok(r2)), sum(!ok(r3))
+# Mostra le prime 5 righe della matrice Y
+print Y[1:5,]
+printf "\nPrime 5 osservazioni delle serie originali:\n"
+print r1 r2 r3 --byobs --range=1:5
+
+# 3) Parametri EWMA
+scalar lambda = 0.94
+scalar alpha  = 1 - lambda
+
+
+# 4) Inizializza con la covarianza campionaria
+matrix S = mcov(Y)                 # 3x3
+print S
+matrix EWMA = zeros(rows(Y), 6)    # [V1, V2, C12]
+EWMA[1,] = { S[1,1], S[2,2], S[3,3], S[2,1], S[3,1], S[3,2] }
+
+# 5) Ricorsione RiskMetrics: S_t = λ S_{t-1} + (1-λ) r_{t-1} r_{t-1}'
+loop i=2..rows(Y)
+    matrix rprev = Y[i-1,]'                     # 3x1 (r_{t-1})
+    S = lambda*S + alpha*(rprev * rprev')       # update 3x3
+    EWMA[i,] = { S[1,1], S[2,2], S[3,3], S[2,1], S[3,1], S[3,2] }       # salva V1, V2, C12
+endloop
+
+# 6) Porta in serie (corretto l'indice assoluto)
+series V1  = NA
+series V2  = NA
+series V3  = NA
+series C12 = NA
+series C13 = NA
+series C32 = NA
+
+loop i=1..rows(Y)
+    scalar t = $t1 + i - 1
+    V1[t]  = EWMA[i,1]
+    V2[t]  = EWMA[i,2]
+    V3[t]  = EWMA[i,3]
+    C12[t] = EWMA[i,4]
+    C13[t] = EWMA[i,5]
+    C32[t] = EWMA[i,6]
+endloop
+
+print V1 --byobs --range=1:5
+
+
+series S1 = sqrt(V1)
+series S2 = sqrt(V2)
+series S3 = sqrt(V3)
+series rho12 = C12/(S1*S2)
+series rho13 = C13/(S1*S3)
+series rho32 = C32/(S2*S3)
+
+gnuplot S1 S2 S3 \
+  --time-series --with-lines --output=display \
+  {; set title "EWMA conditional volatilities"; }
+
+gnuplot rho12 rho13 rho32 \
+  --time-series --with-lines --output=display \
+  {; set title "EWMA dynamic correlations"; \
+  set yrange [-1:1];}
+
+#=========== ST RES ====================================================
+#=======================================================================
+
+series z1 = r1/S1
+series z12 =z1^2
+series z2 = r2/S2
+series z22 =z2^2
+series z3 = r3/S3
+series z32 =z3^2
+
+# ACF e PACF dei residui standardizzati
+corrgm z1 24 --plot=display
+corrgm z2 24 --plot=display
+corrgm z3 24 --plot=display
+
+scalar Qz1 = ljungbox(z1, 20)
+scalar Qz2 = ljungbox(z2, 20)
+scalar Qz3 = ljungbox(z3, 20)
+
+printf "Ljung–Box on standardized residuals (z):\n"
+printf "z1: Q(20)=%.3f  p=%.4g\n", Qz1, pvalue(X,20,Qz1)
+printf "z2: Q(20)=%.3f  p=%.4g\n", Qz2, pvalue(X,20,Qz2)
+printf "z3: Q(20)=%.3f  p=%.4g\n", Qz3, pvalue(X,20,Qz3)
+
+normtest --jbera z1
+normtest --jbera z3
+normtest --jbera z3
+
+
+
+#========== RES^2 ===============================================================
+#================================================================================
+corrgm z12 24 --plot=display
+corrgm z22 24 --plot=display
+corrgm z32 24 --plot=display
+
+scalar Qz1 = ljungbox(z12, 20)
+scalar Qz2 = ljungbox(z22, 20)
+scalar Qz3 = ljungbox(z32, 20)
+
+printf "Ljung–Box on standardized residuals (z):\n"
+printf "z1: Q(20)=%.3f  p=%.4g\n", Qz1, pvalue(X,20,Qz1)
+printf "z2: Q(20)=%.3f  p=%.4g\n", Qz2, pvalue(X,20,Qz2)
+printf "z3: Q(20)=%.3f  p=%.4g\n", Qz3, pvalue(X,20,Qz3)
+  
+
+
+# (opzionale) grafici veloci
+# gnuplot S1 S2 --time-series --with-lines --output=display
+# gnuplot rho12 --time-series --with-lines --output=display
+
+# (se vuoi uscire dal campione ristretto)
+# smpl --full

@@ -1,0 +1,127 @@
+set verbose off # turn off unwanted output
+include DCC.gfn # include the package
+#---------------------------------------------------------------------
+# --- DCC DATA PREPARATION -----------------------------------------------
+#--------------------------------------------------------------------
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+series rm1 = diff(log(Price1))
+series rm2 = diff(log(Price2))
+series rm3 = diff(log(Price3))
+
+# (opzionale) centrare i rendimenti se hanno media diversa da zero
+r1 = rm1 - mean(rm1)
+r2 = rm2 - mean(rm2)
+r3 = rm3 - mean(rm3)
+
+list Prices = Price1 Price2 Price3
+list Returns = r1 r2 r3 # compute the returns
+
+# --- PERFORM STEP 1 --------------------------------------------------
+
+garch 1 1 ; r1 --nc  
+genr h_Price1 = $h
+genr et_Price1 = $uhat
+
+garch 1 1 ; r2 --nc  
+genr h_Price2 = $h
+genr et_Price2 = $uhat
+
+garch 1 1 ; r3 --nc  
+genr h_Price3 = $h
+genr et_Price3 = $uhat
+
+list E = et_Price1 et_Price2 et_Price3 
+list H = h_Price1 h_Price2 h_Price3 
+
+series z_Price1 = et_Price1 / sqrt(h_Price1)
+series z_Price2 = et_Price2 / sqrt(h_Price2)
+series z_Price3 = et_Price3 / sqrt(h_Price3)
+
+series z_Price1_2 = z_Price1^2
+series z_Price2_2 = z_Price2^2
+series z_Price3_2 = z_Price3^2
+
+# Test diagnostici sui residui standardizzati (step 1)
+corrgm z_Price1_2 20 --plot=display
+corrgm z_Price2_2 20 --plot=display
+corrgm z_Price3_2 20 --plot=display
+
+scalar QPrice1 = ljungbox(z_Price1_2, 20)
+scalar pPrice1 = pvalue(X, 20, QPrice1)
+printf "Ljung-Box residui Price1: Q = %.4f, p = %.4f\n", QPrice1, pPrice1
+
+scalar Q2Price2 = ljungbox(z_Price2_2, 20)
+scalar p2Price2 = pvalue(X, 20, Q2Price2)
+printf "Ljung-Box sui residui quadrati Price1: Q = %.4f, p = %.4f\n", Q2Price2, p2Price2
+
+scalar QPrice3 = ljungbox(z_Price3_2, 20)
+scalar pPrice3 = pvalue(X, 20, QPrice3)
+printf "Ljung-Box sui residui Price2: Q = %.4f, p = %.4f\n", QPrice3, pPrice3
+
+# 2) Grafico comparativo su un unico pannello
+gnuplot h_Price1 h_Price2 h_Price3 \
+    --time-series --with-lines \
+   { set key top left, set title "Conditional volatility (GARCH–DCC) rank-1 Specification", set ylabel "σ_t" } \
+  --output=display
+  
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+# scalar has_target = 0 # \Gamma estimated together with A and B
+scalar has_target = 1 # \Gamma fixed
+modeltype = 3 # 0 = unrestricted, 1 = Cholesky, 2 = rank-1, 3 = scalar
+bundle DModel = DCC_Setup(E, H, modeltype, has_target)
+DCC_Estimate(&DModel) # estimate with default options
+DCC_Printout(DModel) # print out the results
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+list C = DCC_GetCorrel(DModel)
+
+gnuplot CondCorr_01_02 CondCorr_01_03 CondCorr_02_03 --time-series --with-lines --output=display
+
+DCC_Printout(DModel)
+summary C
+
+
+
+#--- MODEL WITH RANK 1
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+# scalar has_target = 0 # \Gamma estimated together with A and B
+scalar has_target = 1 # \Gamma fixed
+modeltype = 2 # 0 = unrestricted, 1 = Cholesky, 2 = rank-1, 3 = scalar
+bundle DModel = DCC_Setup(E, H, modeltype, has_target)
+DCC_Estimate(&DModel) # estimate with default options
+DCC_Printout(DModel) # print out the results
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+list C = DCC_GetCorrel(DModel)
+
+gnuplot CondCorr_01_02 CondCorr_01_03 CondCorr_02_03 --time-series --with-lines --output=display
+
+DCC_Printout(DModel)
+summary C
+
+
+
+#----- MODEL CHOLESKI
+
+# scalar has_target = 0 # \Gamma estimated together with A and B
+scalar has_target = 1 # \Gamma fixed
+modeltype = 1 # 0 = unrestricted, 1 = Cholesky, 2 = rank-1, 3 = scalar
+bundle DModel = DCC_Setup(E, H, modeltype, has_target)
+DCC_Estimate(&DModel) # estimate with default options
+DCC_Printout(DModel) # print out the results
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+list C = DCC_GetCorrel(DModel)
+
+gnuplot CondCorr_01_02 CondCorr_01_03 CondCorr_02_03 --time-series --with-lines --output=display
+
+DCC_Printout(DModel)
+summary C
+

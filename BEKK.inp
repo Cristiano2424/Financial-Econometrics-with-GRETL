@@ -1,0 +1,69 @@
+#===================================== BEKK
+
+# turn off unwanted output
+set verbose off
+
+# include package
+include BEKK.gfn
+
+#---------------------------------------------------------------------
+# --- DCC DATA PREPARATION -----------------------------------------------
+#--------------------------------------------------------------------
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+
+series rm1 = diff(log(Price1))
+series rm2 = diff(log(Price2))
+series rm3 = diff(log(Price3))
+
+# (opzionale) centrare i rendimenti se hanno media diversa da zero
+r1 = rm1 - mean(rm1)
+r2 = rm2 - mean(rm2)
+r3 = rm3 - mean(rm3)
+
+# --- DATA PREPARATION -----------------------------------------------
+
+# read the dataset
+
+
+list Prices = Price1 Price2 Price3
+list Returns = r1 r2 r3 # compute the returns
+
+# --- MODEL SETUP AND ESTIMATION -------------------------------------
+
+# setup the BEKK model 
+scalar VAR_lags = 1
+list VAR_exog = const
+bundle Model = BEKK_Setup(Returns, VAR_lags, VAR_exog)
+
+# uncomment the next line to get OPG std errors (faster)
+Model.vcvtype = 1
+
+# estimate (with moderate verbosity) and print out the results
+set bfgs_verbskip 25
+
+BEKK_Estimate(&Model, 1)
+BEKK_Printout(&Model)
+
+# --- POSTESTIMATION -------------------------------------------------
+
+# save the loglikelihood
+series llik = BEKK_GetLoglik(&Model)
+
+# compute the conditional variances
+scalar k = 1
+loop foreach i Prices
+    series v_$i = BEKK_GetVariance(&Model, k++)
+endloop
+
+# plot the conditional covariance between series 1 and 2
+series c12 = BEKK_GetCovariance(&Model, 1, 2)
+
+# fetch the residuals
+scalar k = 1
+loop foreach i Prices
+    series u_$i = BEKK_GetResids(&Model, k++, 1)
+endloop
+
+# produce the combined plot
+BEKK_ComboPlot(Model)

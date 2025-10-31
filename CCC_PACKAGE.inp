@@ -1,0 +1,97 @@
+set verbose off # turn off unwanted output
+include DCC.gfn # include the package
+
+# 0) (opzionale) directory e dati
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+series rm1 = diff(log(Price1))
+series rm2 = diff(log(Price2))
+series rm3 = diff(log(Price3))
+
+# (opzionale) centrare i rendimenti se hanno media diversa da zero
+r1 = rm1 - mean(rm1)
+r2 = rm2 - mean(rm2)
+r3 = rm3 - mean(rm3)
+
+list Prices = Price1 Price2 Price3
+list Returns = r1 r2 r3 # compute the returns
+
+# --- PERFORM STEP 1 --------------------------------------------------
+
+garch 1 1 ; r1 --nc  
+genr h_Price1 = $h
+genr et_Price1 = $uhat
+
+garch 1 1 ; r2 --nc  
+genr h_Price2 = $h
+genr et_Price2 = $uhat
+
+garch 1 1 ; r3 --nc  
+genr h_Price3 = $h
+genr et_Price3 = $uhat
+
+
+
+list E = et_Price1 et_Price2 et_Price3 
+list H = h_Price1 h_Price2 h_Price3 
+
+# =========================
+# CCC da GARCH univariati
+# =========================
+
+# Assicura campione comune (niente NA)
+smpl ok(et_Price1) && ok(h_Price1) && \
+     ok(et_Price2) && ok(h_Price2) && \
+     ok(et_Price3) && ok(h_Price3) --restrict
+
+# 1) Residui standardizzati
+series z1 = et_Price1 / sqrt(h_Price1)
+series z2 = et_Price2 / sqrt(h_Price2)
+series z3 = et_Price3 / sqrt(h_Price3)
+
+# Se servisse, restringi ulteriormente al campione con z1,z2,z3 definiti
+smpl ok(z1) && ok(z2) && ok(z3) --restrict
+
+# 2) Matrice di correlazione campionaria R (scalari)
+scalar r12 = corr(z1, z2)
+scalar r13 = corr(z1, z3)
+scalar r23 = corr(z2, z3)
+
+# (diagonale = 1)
+scalar r11 = 1
+scalar r22 = 1
+scalar r33 = 1
+
+# Stampa R
+printf "\nCCC correlation matrix R:\n"
+printf "[ %1.4f  %1.4f  %1.4f ]\n", r11, r12, r13
+printf "[ %1.4f  %1.4f  %1.4f ]\n", r12, r22, r23
+printf "[ %1.4f  %1.4f  %1.4f ]\n\n", r13, r23, r33
+
+# 3) Covarianze dinamiche CCC: H_t = D_t R D_t
+#    Elemento (i,j): h_ij,t = r_ij * sqrt(h_ii,t) * sqrt(h_jj,t)
+
+# Diagonali (varianze condizionali) — sono quelle dei GARCH univariati
+series h11_CCC = h_Price1
+series h22_CCC = h_Price2
+series h33_CCC = h_Price3
+
+# Fuori diagonale (covarianze condizionali CCC)
+series h12_CCC = r12 * sqrt(h_Price1) * sqrt(h_Price2)
+series h13_CCC = r13 * sqrt(h_Price1) * sqrt(h_Price3)
+series h23_CCC = r23 * sqrt(h_Price2) * sqrt(h_Price3)
+
+# (opzionale: replica simmetria, se ti serve con la stessa notazione)
+series h21_CCC = h12_CCC
+series h31_CCC = h13_CCC
+series h32_CCC = h23_CCC
+
+# 4) (Opzionale) Verifiche rapide
+# Le correlazioni "condizionali" CCC sono costanti e uguali a r_ij:
+series r12_CCC = r12
+series r13_CCC = r13
+series r23_CCC = r23
+
+# 5) (Opzionale) Grafici rapidi delle covarianze
+gnuplot h12_CCC h13_CCC h23_CCC --time-series --with-lines
+

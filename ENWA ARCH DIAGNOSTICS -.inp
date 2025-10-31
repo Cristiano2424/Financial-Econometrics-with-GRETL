@@ -1,0 +1,346 @@
+# 1) Carica dati
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx"
+
+# 2) Ritorni: se 'lp' è log-prezzo, diff dà il rendimento.
+series r = diff(lp)
+summary r
+
+# EWMA con o senza media
+series ewma_var = NA
+scalar lambda = 0.94
+loop i=2..$nobs
+    ewma_var[i] = lambda*ewma_var[i-1] + (1-lambda)*r[i-1]^2
+endloop
+
+# Jarque–Bera test
+normtest --jbera r    
+
+# crea la serie con i quadrati dei rendimenti
+series r2 = r^2
+
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(r, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval = pvalue(X, 20, Q)
+
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(r2, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval_r2 = pvalue(X, 20, Q)
+
+# stampa formattata
+printf "Ljung–Box Q(20) = %.4f, p-value = %.6f\n", Q, pval_r2
+
+
+# Ljung–Box su residui standardizzati (autocorrelazione)
+corrgm r 24
+
+# Ljung–Box su residui standardizzati al quadrato (ARCH residua)
+corrgm r2 24
+
+# plot correlogramma dei residui standardizzati
+corrgm r 24 --plot=display
+
+# plot correlogramma dei residui standardizzati al quadrato
+corrgm r2 24 --plot=display
+    
+  
+# i tuoi limiti
+scalar lo = -1.61625
+scalar hi =  1.15008
+
+# limita il campione al range desiderato
+smpl (r >= lo) && (r <= hi) --restrict
+
+# istogramma con 40 bin e curva normale
+freq r --normal --plot=display
+
+# ripristina il campione completo
+smpl --full
+
+
+# 3) Tieni solo osservazioni valide di r
+smpl ok(r) --restrict   # ora il campione parte dalla prima riga in cui r non è NA
+printf "Campione: %d .. %d\n", $t1, $t2
+
+# 4) Parametro EWMA
+scalar lambda = 0.94
+
+# 5) Output
+series ewma_var = NA
+series ewma_sd  = NA
+
+# 6) Inizializzazione (varianza campionaria dei rendimenti nel campione corrente)
+scalar S = sd(r)^2
+ewma_var[$t1] = S
+ewma_sd[$t1]  = sqrt(S)
+
+# 7) Aggiornamento ricorsivo:
+#    S_t = λ S_{t-1} + (1-λ) * r_{t-1}^2
+loop i=($t1+1)..$t2
+    S = lambda * S + (1 - lambda) * (r[i-1])^2
+    ewma_var[i] = S
+    ewma_sd[i]  = sqrt(S)
+endloop
+
+# (facoltativo) Controllo rapido
+summary r ewma_var
+
+smpl ok(ewma_sd) --restrict
+gnuplot ewma_sd --time-series --with-lines --output=display
+smpl --full
+
+smpl ok(ewma_var) --restrict
+gnuplot ewma_var --time-series --with-lines --output=display
+smpl --full
+
+series st_res = r / ewma_sd
+series st_res2 = st_res^2
+normtest --jbera st_res
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(st_res2, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval = pvalue(X, 20, Q)
+corrgm st_res2 24 --plot=display
+
+summary st_res
+
+# ================ ARCH(1) (corretto) ================
+smpl ok(r) --restrict
+
+# ARCH(1) = garch 0 1 ; r
+catch garch 0 1 ; r      # usa --nc se vuoi media zero: catch garch 0 1 ; r --nc
+
+if $error
+    printf "*** ARCH(1) non è convergente (errore=%d)\n", $error
+    smpl --full
+    stop
+endif
+
+series h_arch1     = $h
+series sigma_arch1 = sqrt(h_arch1)
+
+smpl ok(sigma_arch1) --restrict
+gnuplot sigma_arch1 --with-lines --time-series --output=display 
+smpl --full
+
+smpl ok(h_arch1) --restrict
+gnuplot h_arch1 --with-lines --time-series --output=display 
+smpl --full
+
+series z = $uhat / sqrt($h)
+series z2 = z^2
+normtest --jbera z
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(z2, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval = pvalue(X, 20, Q)
+corrgm z2 24 --plot=display
+
+summary z
+
+# =================== GARCH(1,1) ======================
+# modello GARCH(1,1) sui rendimenti r
+garch 1 1 ; r
+
+series sigma2_garch = $h # varianza condizionale stimata
+series sigma_garch  = sqrt($h)
+
+# (opzionale) grafico
+gnuplot sigma2_garch --time-series --with-lines --output=display
+
+# residui standardizzati
+series z  = $uhat / sqrt($h)
+
+# quadrato dei residui standardizzati
+series z2 = z^2
+
+normtest --jbera z
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(z2, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval = pvalue(X, 20, Q)
+corrgm z2 24 --plot=display
+
+# (facoltativo) limita il campione a valori non-NA
+smpl ok(z) --restrict
+
+# Ljung–Box su residui standardizzati (autocorrelazione)
+corrgm z 24
+
+# Ljung–Box su residui standardizzati al quadrato (ARCH residua)
+corrgm z2 24
+
+# plot correlogramma dei residui standardizzati
+corrgm z 24 --plot=display
+
+# plot correlogramma dei residui standardizzati al quadrato
+corrgm z2 24 --plot=display
+
+# Assicurati di lavorare solo dove z non è NA
+smpl ok(z) --restrict
+
+# 1) Summary statistics
+summary z
+
+# 2) Test di normalità (Jarque–Bera)
+normtest z
+
+# 3) QQ-plot vs Normale
+qqplot z --output=display
+
+
+# # 0) Carica il pacchetto
+include gig.gfn
+
+# 1) Assicurati che r esista ed abbia NA rimossi
+# (adatta queste due righe al tuo file, se serve)
+# open "Celot_Cristiano.xlsx"
+# series r = diff(lp)
+smpl ok(r) --restrict
+
+# 2) Setup GARCH(1,1) e imposta la t-Student come densità
+bundle g_t = gig_setup(r)      # default: GARCH(1,1)
+gig_set_dist(&g_t, 1)          # 1 = Student-t  (vedi Tabella 4 del manuale)
+
+# 3) Stima
+gig_estimate(&g_t)
+
+
+# === dopo: gig_estimate(&g_t) ===
+
+# 1) Prova a leggere la varianza condizionata dal bundle
+catch series h_t = g_t.h
+if $error
+    catch series h_t = g_t.ht
+endif
+
+# 2) Se non disponibile nel bundle, ricostruiscila da uhat e stduhat
+if $error
+    smpl ok(g_t.uhat) && ok(g_t.stduhat) --restrict
+    series h_t = (g_t.uhat / g_t.stduhat)^2
+    smpl --full
+endif
+
+# 3) Deviazione standard condizionata
+series sigma_t = sqrt(h_t)
+
+
+
+# 4) Verifica bundle e coeff
+print g_t                      # stampa struttura/elementi del bundle
+print g_t.coeff                # matrice dei parametri (ultimo = df per la t)
+
+# 5) Ricava i gradi di libertà stimati (df) della t
+scalar nu = g_t.coeff[rows(g_t.coeff),1]
+printf "Gradi di liberta' (nu) stimati: %.3f\n", nu
+
+# 6) Residui standardizzati e grafici
+series z_t = g_t.stduhat       # residui standardizzati dal bundle
+normtest --jbera z_t                   # attenzione: testa contro la normale (rifiuterà!)
+qqplot z_t --output=display    # QQ vs normale (non è la verifica “giusta” per la t)
+series z_t2 = z_t^2
+# Ljung–Box Q con 20 lag
+scalar Q = ljungbox(z_t2, 20)
+
+# p-value da chi-quadrato con 20 df (x o X sono equivalenti)
+scalar pval = pvalue(X, 20, Q)
+corrgm z_t2 24 --plot=display
+
+summary z_t
+# 7) Plot 'giusti' del pacchetto: time-series e densita'
+gig_plot(&g_t)                 # residui & sigma_t
+gig_dplot(&g_t)                # kernel vs densita' t( nu ) stimata
+
+
+smpl ok(h_t) --restrict
+gnuplot h_t --time-series --with-lines --output=display
+smpl --full
+
+# =========================
+# CONFRONTO AIC / BIC
+# =========================
+
+# ---------- ARCH(1) ----------
+smpl ok(r) --restrict
+catch garch 0 1 ; r
+if !$error
+    scalar arch_ll  = $lnl
+    scalar arch_k   = rows($coeff)
+    scalar arch_n   = $nobs
+    scalar arch_aic = -2*arch_ll + 2*arch_k
+    scalar arch_bic = -2*arch_ll + arch_k*ln(arch_n)
+else
+    printf "*** ARCH(1) non stimabile ora (errore=%d)\n", $error
+endif
+
+# ---------- GARCH(1,1) (normale) ----------
+garch 1 1 ; r
+scalar g_ll  = $lnl
+scalar g_k   = rows($coeff)
+scalar g_n   = $nobs
+scalar g_aic = -2*g_ll + 2*g_k
+scalar g_bic = -2*g_ll + g_k*ln(g_n)
+
+# ---------- t-GARCH (Student-t) via gig: log-likelihood MANUALE ----------
+# Assumo che tu abbia già: z_t = g_t.stduhat ; h_t ; e nu dal bundle
+# (se non li avessi, decommenta le 2 righe seguenti)
+# series z_t = g_t.stduhat
+# scalar nu = g_t.coeff[rows(g_t.coeff),1]
+
+# Campione valido per il t-GARCH
+smpl ok(z_t) && ok(h_t) --restrict
+
+# Costanti per la densità t standardizzata
+scalar pi = 3.14
+scalar half = 0.5
+scalar nu1  = (nu + 1) / 2
+scalar ln_c = lngamma(nu1) - lngamma(nu/2) - half*ln(nu*pi)
+
+# Log-densità della t standardizzata
+series lpdf_t = ln_c - ((nu + 1)/2) * ln(1 + (z_t^2)/nu)
+
+# Correzione di scala (eps = sqrt(h_t) * z_t) → -0.5 * ln(h_t)
+series ll_t_i = lpdf_t - half*ln(h_t)
+
+# Log-likelihood totale e n effettivo
+scalar t_ll = sum(ll_t_i)
+scalar t_n  = $nobs
+
+# Numero di parametri dal bundle (incluso nu)
+scalar t_k = rows(g_t.coeff)
+
+# AIC/BIC del t-GARCH
+scalar t_aic = -2*t_ll + 2*t_k
+scalar t_bic = -2*t_ll + t_k*ln(t_n)
+
+# Torna al campione pieno
+smpl --full
+
+# ---------- Tabella comparativa ----------
+printf "\n%-12s %12s %6s %12s %12s\n", "Modello","logLik","k","AIC","BIC"
+if exists(arch_aic)
+    printf "%-12s %12.3f %6d %12.3f %12.3f\n", "ARCH(1)", arch_ll, arch_k, arch_aic, arch_bic
+endif
+printf "%-12s %12.3f %6d %12.3f %12.3f\n", "GARCH(1,1)", g_ll, g_k, g_aic, g_bic
+printf "%-12s %12.3f %6d %12.3f %12.3f\n", "t-GARCH", t_ll, t_k, t_aic, t_bic
+
+# ---------- Evidenzia il migliore ----------
+scalar A_ARCH = exists(arch_aic) ? arch_aic : 1e300
+scalar B_ARCH = exists(arch_bic) ? arch_bic : 1e300
+scalar A_G    = g_aic
+scalar B_G    = g_bic
+scalar A_T    = t_aic
+scalar B_T    = t_bic
+
+scalar A_min = min(A_ARCH, min(A_G, A_T))
+scalar B_min = min(B_ARCH, min(B_G, B_T))
+
+printf "\nMigliore per AIC  : %s\n", (A_min==A_ARCH) ? "ARCH(1)" : (A_min==A_G) ? "GARCH(1,1)" : "t-GARCH"
+printf "Migliore per BIC  : %s\n", (B_min==B_ARCH) ? "ARCH(1)" : (B_min==B_G) ? "GARCH(1,1)" : "t-GARCH"

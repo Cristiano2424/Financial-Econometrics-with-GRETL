@@ -1,0 +1,111 @@
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=3 --quiet
+
+
+# turn extra output off
+set verbose off
+
+# open the data and do some preliminary transformations
+gnuplot oil --time-series --with-lines --output=display
+gnuplot infl --time-series --with-lines --output=display
+gnuplot growth --time-series --with-lines --output=display
+
+summary oil infl growth
+adf 0 oil       # con costante e trend (puoi togliere --ct se vuoi solo costante)
+scalar p_oil = $pvalue
+
+adf 0 infl   
+scalar p_infl = $pvalue
+
+adf 0 growth 
+scalar p_growth = $pvalue
+
+list X = oil infl growth #occhio all'ordine, è importante
+list Z = const
+
+corrgm oil --plot=display
+corrgm infl --plot=display
+corrgm growth --plot=display
+#===============================================
+#			VAR
+#===============================================
+
+var 6 X --lagselect       # ripete la selezione ma con un massimo di 6 ritardi consentiti
+
+scalar p = 1              # definisce una variabile scalare p (numero di ritardi da usare) uguale a 1
+list Xlag = lags(p, X)    # crea la lista Xlag con i ritardi delle variabili in X fino all'ordine p
+
+loop foreach i X          # per ciascuna variabile i nella lista X
+    ols $i const Xlag     # stima una regressione OLS della variabile i sui suoi ritardi (e quelli delle altre variabili) + costante
+endloop                   # fine del ciclo
+
+var p X                   # stima il modello VAR di ordine p (in questo caso p = 1) sulle variabili in X
+
+#===============================================
+#			SVAR -- CHOLESKI
+#===============================================
+
+
+# load the SVAR package
+include SVAR.gfn
+
+# set up the SVAR
+Mod = SVAR_setup("C", X, Z, 1)  #SVAR 3 Cholesky
+
+# Specify the constraints on C
+SVAR_restrict(&Mod, "C", 1, 3, 0)
+SVAR_restrict(&Mod, "C", 1, 2, 0)
+SVAR_restrict(&Mod, "C", 2, 3, 0)
+
+# Estimate
+SVAR_estimate(&Mod)
+bfail = SVAR_boot(&Mod, 1024, 0.68, 0)
+
+# IRF plot
+IRFplot(&Mod, 1, 1)
+IRFplot(&Mod, 1, 2)
+IRFplot(&Mod, 1, 3)
+IRFplot(&Mod, 2, 1)
+IRFplot(&Mod, 2, 2)
+IRFplot(&Mod, 2, 3)
+IRFplot(&Mod, 3, 1)
+IRFplot(&Mod, 3, 2)
+IRFplot(&Mod, 3, 3)
+
+#===============================================
+#			SVAR -- AB
+#===============================================
+
+list Z = const 
+
+AB_VAR = SVAR_setup("AB", X, Z, 1) #4 sono i ritardi
+AB_VAR.horizon = 48
+
+SVAR_restrict(&AB_VAR, "Adiag", 1) #impone diagonale di 1 
+SVAR_restrict(&AB_VAR, "A", 1, 3, 0) #A13 0 oil non dipende da growth
+SVAR_restrict(&AB_VAR, "A", 1, 2, 0) #oil non dipende da infl
+SVAR_restrict(&AB_VAR, "A", 3, 2, 0) #oil non influenza growth istantaneamente
+SVAR_restrict(&AB_VAR, "Bdiag", NA) #B è diagonale e i termini sono liberi (saranno stimati dopo)
+
+AB_VAR.snames = defarray("oil", "infl", "growth") #nome degli shock
+
+SVAR_estimate(&AB_VAR) #stima parametri A e B e dinamiche laggate
+
+Amat = AB_VAR.S1
+Bmat = AB_VAR.S2
+
+printf "Estimated contemporaneous impact matrix (x100) =\n%10.6f", \
+100*inv(Amat)*Bmat #stampa la matrice d’impatto contemporaneo, Le righe sono le variabili ,le colonne gli shock
+rej = SVAR_boot(&AB_VAR, 2000, 0.68)
+
+IRFplot(&AB_VAR, 1, 1) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 2, 1) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 3, 1) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 1, 2) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 2, 2) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 3, 2) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 1, 3) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 2, 3) #IRF 1 a shock 2
+IRFplot(&AB_VAR, 3, 3) #IRF 1 a shock 2
+
+

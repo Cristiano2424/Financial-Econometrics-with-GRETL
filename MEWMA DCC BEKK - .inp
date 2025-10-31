@@ -1,0 +1,242 @@
+# ============================
+# EWMA multivariato a 3 serie
+# ============================
+
+# 0) (opzionale) directory e dati
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+
+# 1) Parametri EWMA
+scalar lambda = 0.94
+scalar alpha  = 1 - lambda   # = 0.06 se lambda=0.94
+
+# 2) Tre serie di PREZZO (sostituisci i nomi!)
+#    Esempio: p1=sp500, p2=oil, p3=btc (i tuoi nomi reali)
+#    Se sono già rendimenti, salta alla sezione 3.
+series rm1 = diff(log(Price1))
+series rm2 = diff(log(Price2))
+series rm3 = diff(log(Price3))
+
+# (opzionale) centrare i rendimenti se hanno media diversa da zero
+r1 = rm1 - mean(rm1)
+r2 = rm2 - mean(rm2)
+r3 = rm3 - mean(rm3)
+
+
+summary r1 r2 r3
+printf "mean(r1)=%.5g  mean(r2)=%.5g  mean(r3)=%.5g\n", mean(r1), mean(r2), mean(r3)
+
+# 3) Allinea il campione dove tutti e tre i rendimenti sono osservati
+smpl ok(r1) && ok(r2) && ok(r3) --restrict
+
+# 4) Inizializza varianze/covarianze (campionarie, sul campione corrente)
+scalar v1  = var(r1)
+scalar v2  = var(r2)
+scalar v3  = var(r3)
+scalar c12 = cov(r1, r2)
+scalar c13 = cov(r1, r3)
+scalar c23 = cov(r2, r3)
+
+# 5) Serie per salvare i risultati (varianze, covarianze)
+series V1  = NA
+series V2  = NA
+series V3  = NA
+series C12 = NA
+series C13 = NA
+series C23 = NA
+
+# primo punto utile
+V1[$t1]  = v1
+V2[$t1]  = v2
+V3[$t1]  = v3
+C12[$t1] = c12
+C13[$t1] = c13
+C23[$t1] = c23
+
+# 6) Ricorsione EWMA multivariata:
+#    S_t = lambda*S_{t-1} + alpha * u_{t-1} u_{t-1}'
+loop i=($t1+1)..$t2
+    v1  = lambda*v1  + alpha*(r1[i-1])^2
+    v2  = lambda*v2  + alpha*(r2[i-1])^2
+    v3  = lambda*v3  + alpha*(r3[i-1])^2
+    c12 = lambda*c12 + alpha*(r1[i-1]*r2[i-1])
+    c13 = lambda*c13 + alpha*(r1[i-1]*r3[i-1])
+    c23 = lambda*c23 + alpha*(r2[i-1]*r3[i-1])
+
+    V1[i]  = v1
+    V2[i]  = v2
+    V3[i]  = v3
+    C12[i] = c12
+    C13[i] = c13
+    C23[i] = c23
+endloop
+
+# 7) Deviazioni standard condizionali
+series S1 = sqrt(V1)
+series S2 = sqrt(V2)
+series S3 = sqrt(V3)
+
+# 8) Correlazioni dinamiche: rho_ij,t = cov_ij,t / (sigma_i,t * sigma_j,t)
+series rho12 = C12 / (S1*S2)
+series rho13 = C13 / (S1*S3)
+series rho23 = C23 / (S2*S3)
+
+# 9) (opzionale) Controlli rapidi
+# limiti teorici delle correlazioni [-1,1] (tolleranza numerica piccola)
+# print min(rho12), max(rho12)
+# print min(rho13), max(rho13)
+# print min(rho23), max(rho23)
+
+# 10) Grafici
+gnuplot S1 S2 S3 --time-series --with-lines --output=display
+gnuplot rho12 rho13 rho23 --time-series --with-lines --output=display
+gnuplot S1 S2 S3 \
+  --time-series --with-lines --output=display \
+  {; set title "EWMA conditional volatilities"; }
+
+gnuplot rho12 rho13 rho23 \
+  --time-series --with-lines --output=display \
+  {; set title "EWMA dynamic correlations"; \
+     set yrange [-1:1];}
+
+series z1 = r1 / S1
+series z2 = r2 / S2
+series z3 = r3 / S3
+
+gnuplot z1 z2 z3 \
+  --time-series --with-lines --output=display \
+  {; set title "Standardized residuals (EWMA)"; }
+
+# ACF e PACF dei residui standardizzati
+corrgm z1 24 --plot=display
+corrgm z2 24 --plot=display
+corrgm z3 24 --plot=display
+
+scalar Qz1 = ljungbox(z1, 20)
+scalar Qz2 = ljungbox(z2, 20)
+scalar Qz3 = ljungbox(z3, 20)
+
+printf "Ljung–Box on standardized residuals (z):\n"
+printf "z1: Q(20)=%.3f  p=%.4g\n", Qz1, pvalue(X,20,Qz1)
+printf "z2: Q(20)=%.3f  p=%.4g\n", Qz2, pvalue(X,20,Qz2)
+printf "z3: Q(20)=%.3f  p=%.4g\n", Qz3, pvalue(X,20,Qz3)
+
+
+series z1_2 = z1^2
+series z2_2 = z2^2
+series z3_2 = z3^2
+
+gnuplot (z1^2) (z2^2) (z3^2) \
+  --time-series --with-lines --output=display \
+  {; set title "Squared standardized residuals (EWMA)"; \
+     set key top left; \
+     set ylabel "z_t^2"; \
+     set grid; }
+
+scalar Qz1 = ljungbox(z1_2, 20)
+scalar Qz2 = ljungbox(z2_2, 20)
+scalar Qz3 = ljungbox(z3_2, 20)
+
+printf "Ljung–Box on standardized residuals (z):\n"
+printf "z1: Q(20)=%.3f  p=%.4g\n", Qz1, pvalue(X,20,Qz1)
+printf "z2: Q(20)=%.3f  p=%.4g\n", Qz2, pvalue(X,20,Qz2)
+printf "z3: Q(20)=%.3f  p=%.4g\n", Qz3, pvalue(X,20,Qz3)
+
+
+set verbose off # turn off unwanted output
+include DCC.gfn # include the package
+
+# --- DATA PREPARATION -----------------------------------------------
+set workdir "C:/Users/crist/Documents/Cristiano/Uni/Magistrale/Financial econometrics/ASSIGNMENT"
+open "Celot_Cristiano.xlsx" --sheet=2
+list Prices = Price1 Price2 Price3
+list Returns = ldiff(Prices) # compute the returns
+
+# --- PERFORM STEP 1 --------------------------------------------------
+
+garch 1 1 ; ld_Price1 --nc  
+genr h_Price1 = $h
+genr et_Price1 = $uhat
+
+garch 1 1 ; ld_Price2 --nc  
+genr h_Price2 = $h
+genr et_Price2 = $uhat
+
+garch 1 1 ; ld_Price3 --nc  
+genr h_Price3 = $h
+genr et_Price3 = $uhat
+
+
+
+list E = et_Price1 et_Price2 et_Price3 
+list H = h_Price1 h_Price2 h_Price3 
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+# scalar has_target = 0 # \Gamma estimated together with A and B
+scalar has_target = 1 # \Gamma fixed
+modeltype = 3 # 0 = unrestricted, 1 = Cholesky, 2 = rank-1, 3 = scalar
+bundle DModel = DCC_Setup(E, H, modeltype, has_target)
+DCC_Estimate(&DModel) # estimate with default options
+DCC_Printout(DModel) # print out the results
+
+# --- MODEL SETUP AND STEP 2 ESTIMATION -------------------------------
+
+list C = DCC_GetCorrel(DModel)
+
+
+#===================================== BEKK
+
+# turn off unwanted output
+set verbose off
+
+# include package
+include BEKK.gfn
+
+# --- DATA PREPARATION -----------------------------------------------
+
+# read the dataset
+
+# list Prices = AMZN MSFT AAPL NFLX GOOG
+list Prices = Price1 Price2 Price3
+list Returns = ldiff(Prices) # compute the returns
+
+# --- MODEL SETUP AND ESTIMATION -------------------------------------
+
+# setup the BEKK model 
+scalar VAR_lags = 1
+list VAR_exog = const
+bundle Model = BEKK_Setup(Returns, VAR_lags, VAR_exog)
+
+# uncomment the next line to get OPG std errors (faster)
+Model.vcvtype = 1
+
+# estimate (with moderate verbosity) and print out the results
+set bfgs_verbskip 25
+
+BEKK_Estimate(&Model, 1)
+BEKK_Printout(&Model)
+
+# --- POSTESTIMATION -------------------------------------------------
+
+# save the loglikelihood
+series llik = BEKK_GetLoglik(&Model)
+
+# compute the conditional variances
+scalar k = 1
+loop foreach i Prices
+    series v_$i = BEKK_GetVariance(&Model, k++)
+endloop
+
+# plot the conditional covariance between series 1 and 2
+series c12 = BEKK_GetCovariance(&Model, 1, 2)
+
+# fetch the residuals
+scalar k = 1
+loop foreach i Prices
+    series u_$i = BEKK_GetResids(&Model, k++, 1)
+endloop
+
+# produce the combined plot
+BEKK_ComboPlot(Model)
+
